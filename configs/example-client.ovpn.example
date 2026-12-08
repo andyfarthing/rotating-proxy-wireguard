@@ -1,0 +1,19 @@
+# Example only: use a complete OpenVPN client profile from your VPN provider.
+# Save it as a .ovpn file in this directory. Referenced files are relative to
+# this directory. Do not commit credentials or real profiles.
+client
+dev tun
+proto udp
+remote vpn.example.com 1194
+remote-cert-tls server
+nobind
+persist-key
+persist-tun
+
+# If required by your provider, create a file containing the username on the
+# first line and password on the second line:
+auth-user-pass credentials.txt
+
+# Replace with the provider's CA certificate, or use its inline <ca> block.
+ca ca.crt
+# Some providers also require client certificates, keys, or tls-crypt.

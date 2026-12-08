@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// TunnelStatus represents the current state of a WireGuard tunnel slot.
+// TunnelStatus represents the current lease state of a tunnel slot.
 type TunnelStatus int
 
 const (
@@ -15,17 +15,18 @@ const (
 	TunnelBusy
 )
 
-// TunnelSlot holds runtime state for a single WireGuard interface.
+// TunnelSlot holds runtime state for a single OpenVPN interface.
 // All mutable fields are protected by LeasePool.mu via the sync.Cond.
 type TunnelSlot struct {
 	Index     int
-	Interface string // e.g. "wg0"
+	Interface string // e.g. "tun0"
 	Address   string // the interface's own IP (e.g. "10.0.0.2/32")
 
 	// Protected by the owning LeasePool's mutex.
 	status     TunnelStatus
 	clientAddr string
 	leaseStart time.Time
+	connected  bool
 }
 
 // LeaseInfo is a safe point-in-time snapshot of a slot (copied under the lock).
@@ -35,9 +36,10 @@ type LeaseInfo struct {
 	Status     TunnelStatus
 	ClientAddr string
 	LeaseStart time.Time
+	Connected  bool
 }
 
-// LeasePool manages exclusive assignment of WireGuard tunnels to clients.
+// LeasePool manages exclusive assignment of OpenVPN tunnels to clients.
 //
 // Tunnels are assigned in round-robin order. When all tunnels are busy,
 // Acquire blocks (up to the configured timeout) until one is released.
@@ -75,7 +77,11 @@ func (p *LeasePool) Acquire(ctx context.Context, clientAddr string) (*TunnelSlot
 	deadline := time.Now().Add(p.timeout)
 
 	// Send a Broadcast when the deadline is reached so blocked callers wake up.
-	timer := time.AfterFunc(p.timeout, func() { p.cond.Broadcast() })
+	timer := time.AfterFunc(p.timeout, func() {
+		p.mu.Lock()
+		p.cond.Broadcast()
+		p.mu.Unlock()
+	})
 	defer timer.Stop()
 
 	// Also broadcast when the context is cancelled.
@@ -83,7 +89,9 @@ func (p *LeasePool) Acquire(ctx context.Context, clientAddr string) (*TunnelSlot
 	go func() {
 		select {
 		case <-ctx.Done():
+			p.mu.Lock()
 			p.cond.Broadcast()
+			p.mu.Unlock()
 		case <-ctxWatchStop:
 		}
 	}()
@@ -106,7 +114,7 @@ func (p *LeasePool) Acquire(ctx context.Context, clientAddr string) (*TunnelSlot
 		for i := 0; i < n; i++ {
 			idx := (p.next + i) % n
 			slot := p.slots[idx]
-			if slot.status == TunnelFree {
+			if slot.status == TunnelFree && slot.connected {
 				slot.status = TunnelBusy
 				slot.clientAddr = clientAddr
 				slot.leaseStart = time.Now()
@@ -127,8 +135,8 @@ func (p *LeasePool) Release(slot *TunnelSlot) {
 	slot.status = TunnelFree
 	slot.clientAddr = ""
 	slot.leaseStart = time.Time{}
-	p.mu.Unlock()
 	p.cond.Broadcast()
+	p.mu.Unlock()
 }
 
 // Snapshots returns a point-in-time view of all slots (safe to read without
@@ -144,7 +152,21 @@ func (p *LeasePool) Snapshots() []LeaseInfo {
 			Status:     s.status,
 			ClientAddr: s.clientAddr,
 			LeaseStart: s.leaseStart,
+			Connected:  s.connected,
 		}
 	}
 	return out
+}
+
+func (p *LeasePool) updateTunnel(iface, address string, connected bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, slot := range p.slots {
+		if slot.Interface == iface {
+			slot.connected = connected
+			slot.Address = address
+			p.cond.Broadcast()
+			return
+		}
+	}
 }

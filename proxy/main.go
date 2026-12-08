@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	defaultManifestPath  = "/run/wg-proxy/manifest.json"
+	defaultManifestPath  = "/run/openvpn-proxy/manifest.json"
 	defaultProxyPort     = "8080"
 	defaultWebUIPort     = "8088"
 	defaultLeaseTimeout  = "30"
@@ -24,11 +24,11 @@ const (
 func main() {
 	setupLogging()
 
-	manifestPath  := env("MANIFEST_PATH",    defaultManifestPath)
-	proxyPort     := env("PROXY_PORT",        defaultProxyPort)
-	webuiPort     := env("WEB_UI_PORT",       defaultWebUIPort)
-	leaseTimeout  := mustDuration("LEASE_TIMEOUT",  defaultLeaseTimeout)
-	dialTimeout   := mustDuration("DIAL_TIMEOUT",   defaultDialTimeout)
+	manifestPath := env("MANIFEST_PATH", defaultManifestPath)
+	proxyPort := env("PROXY_PORT", defaultProxyPort)
+	webuiPort := env("WEB_UI_PORT", defaultWebUIPort)
+	leaseTimeout := mustDuration("LEASE_TIMEOUT", defaultLeaseTimeout)
+	dialTimeout := mustDuration("DIAL_TIMEOUT", defaultDialTimeout)
 	statsInterval := mustDuration("STATS_INTERVAL", defaultStatsInterval)
 
 	// Read the manifest written by entrypoint.sh
@@ -38,13 +38,13 @@ func main() {
 		slog.Error("failed to read manifest", "err", err)
 		os.Exit(1)
 	}
-	slog.Info("discovered WireGuard interfaces", "count", len(ifaces))
+	slog.Info("discovered OpenVPN interfaces", "count", len(ifaces))
 	for _, iface := range ifaces {
 		slog.Info("  interface", "name", iface.Interface, "address", iface.Address)
 	}
 
 	pool := NewLeasePool(ifaces, leaseTimeout)
-	sc   := NewStatsCollector(statsInterval)
+	sc := NewStatsCollector(statsInterval, env("MANAGEMENT_DIR", "/run/openvpn-proxy"), pool)
 
 	// --- Proxy server ---
 	// The proxyHandler is used directly as the Handler — NOT via http.ServeMux.
@@ -132,5 +132,3 @@ func mustDuration(key, fallback string) time.Duration {
 	}
 	return d
 }
-
-

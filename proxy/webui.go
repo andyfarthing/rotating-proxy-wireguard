@@ -28,34 +28,32 @@ type StatusResponse struct {
 	Tunnels     []TunnelStatusEntry `json:"tunnels"`
 }
 
-// TunnelStatusEntry combines lease pool state with WireGuard telemetry.
+// TunnelStatusEntry combines lease pool state with OpenVPN telemetry.
 type TunnelStatusEntry struct {
-	Interface       string `json:"interface"`
-	Address         string `json:"address"`
-	Status          string `json:"status"` // "free" | "busy"
-	ClientAddr      string `json:"client_addr,omitempty"`
-	LeaseDuration   string `json:"lease_duration,omitempty"`
-	PeerEndpoint    string `json:"peer_endpoint,omitempty"`
-	ExitCountry     string `json:"exit_country,omitempty"` // ISO 3166-1 alpha-2, e.g. "NL"
-	LatestHandshake string `json:"latest_handshake,omitempty"`
-	TxBytes         int64  `json:"tx_bytes"`
-	RxBytes         int64  `json:"rx_bytes"`
+	Interface     string `json:"interface"`
+	Address       string `json:"address"`
+	Status        string `json:"status"` // "free" | "busy" | "disconnected"
+	ClientAddr    string `json:"client_addr,omitempty"`
+	LeaseDuration string `json:"lease_duration,omitempty"`
+	PeerEndpoint  string `json:"peer_endpoint,omitempty"`
+	ExitCountry   string `json:"exit_country,omitempty"` // ISO 3166-1 alpha-2, e.g. "NL"
+	ConnectedAt   string `json:"connected_at,omitempty"`
+	TxBytes       int64  `json:"tx_bytes"`
+	RxBytes       int64  `json:"rx_bytes"`
 }
 
 func (h *webUIHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
 	leases := h.pool.Snapshots()
-	wgStats := h.stats.Get()
+	vpnStats := h.stats.Get()
 
 	// Index peer stats by interface for O(1) lookup.
 	peerByIface := make(map[string]PeerStats)
-	for _, p := range wgStats.Peers {
-		// If there are multiple peers per interface, last one wins;
-		// for typical client configs there is exactly one peer.
+	for _, p := range vpnStats.Peers {
 		peerByIface[p.Interface] = p
 	}
 
 	response := StatusResponse{
-		CollectedAt: wgStats.CollectedAt,
+		CollectedAt: vpnStats.CollectedAt,
 		Tunnels:     make([]TunnelStatusEntry, len(leases)),
 	}
 
@@ -71,26 +69,23 @@ func (h *webUIHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
 			if !lease.LeaseStart.IsZero() {
 				entry.LeaseDuration = time.Since(lease.LeaseStart).Round(time.Millisecond).String()
 			}
-		} else {
+		} else if lease.Connected {
 			entry.Status = "free"
+		} else {
+			entry.Status = "disconnected"
 		}
 
 		if peer, ok := peerByIface[lease.Interface]; ok {
 			entry.PeerEndpoint = peer.Endpoint
 			entry.ExitCountry = peer.CountryCode
-			entry.TxBytes = peer.TxBytes
-			entry.RxBytes = peer.RxBytes
-			if !peer.LatestHandshake.IsZero() {
-				entry.LatestHandshake = peer.LatestHandshake.Format(time.RFC3339)
+			if !peer.ConnectedAt.IsZero() {
+				entry.ConnectedAt = peer.ConnectedAt.Format(time.RFC3339)
 			}
 		}
 
-		// Supplement with /proc/net/dev counters if wg dump didn't have them.
-		if entry.TxBytes == 0 && entry.RxBytes == 0 {
-			if proc, ok := wgStats.ProcStats[lease.Interface]; ok {
-				entry.TxBytes = proc.TxBytes
-				entry.RxBytes = proc.RxBytes
-			}
+		if proc, ok := vpnStats.ProcStats[lease.Interface]; ok {
+			entry.TxBytes = proc.TxBytes
+			entry.RxBytes = proc.RxBytes
 		}
 
 		response.Tunnels[i] = entry
@@ -138,7 +133,7 @@ const uiHTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>WireGuard Proxy — Status</title>
+<title>OpenVPN Proxy — Status</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:system-ui,sans-serif;background:#0f1117;color:#e2e8f0;padding:2rem}
@@ -154,6 +149,7 @@ const uiHTML = `<!DOCTYPE html>
   .busy{background:#7c2d12;color:#fca5a5}
   .warming{background:#713f12;color:#fde68a}
   .degraded{background:#1e293b;color:#94a3b8}
+  .disconnected{background:#1e293b;color:#94a3b8}
   .iface{font-family:monospace;font-weight:700;color:#93c5fd}
   .addr{font-family:monospace;color:#a5b4fc}
   .endpoint{font-family:monospace;font-size:.8rem;color:#67e8f9}
@@ -164,14 +160,14 @@ const uiHTML = `<!DOCTYPE html>
 </style>
 </head>
 <body>
-<h1>WireGuard Proxy <span id="ts"></span></h1>
+<h1>OpenVPN Proxy <span id="ts"></span></h1>
 <table>
 <thead><tr>
   <th>Interface</th>
   <th>Address</th>
   <th>Status</th>
   <th>Peer Endpoint</th>
-  <th>Last Handshake</th>
+  <th>Connected</th>
   <th>↑ Sent</th>
   <th>↓ Received</th>
   <th>Current Client</th>
@@ -250,7 +246,7 @@ async function refresh(){
         '<td><span class="addr">'+(t.address||'—')+'</span></td>'+
         '<td><span class="badge '+t.status+'">'+t.status+'</span></td>'+
         '<td><span class="endpoint">'+flag(t.exit_country)+(t.peer_endpoint||'—')+'</span></td>'+
-        '<td><span class="ts">'+ago(t.latest_handshake)+'</span></td>'+
+        '<td><span class="ts">'+ago(t.connected_at)+'</span></td>'+
         '<td><span class="bytes">'+fmt(t.tx_bytes)+'</span></td>'+
         '<td><span class="bytes">'+fmt(t.rx_bytes)+'</span></td>'+
         '<td><span class="client">'+(t.client_addr||(t.lease_duration?t.lease_duration:'—'))+'</span></td>'+

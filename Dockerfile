@@ -22,12 +22,12 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 # ─── Stage 2: Minimal runtime image ──────────────────────────────────────────
 FROM alpine:3.20
 
-# wireguard-tools  — provides wg, wg-quick
+# openvpn          — VPN client
 # iproute2         — provides ip (link / route / rule)
 # ca-certificates  — needed for TLS to upstream HTTPS endpoints
 # tini             — minimal init: reaps zombies, forwards signals correctly
 RUN apk add --no-cache \
-    wireguard-tools \
+    openvpn \
     iproute2 \
     ca-certificates \
     tini
@@ -40,15 +40,15 @@ COPY entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
 
 # Runtime manifest directory (written by entrypoint.sh, read by proxy).
-RUN mkdir -p /run/wg-proxy
+RUN mkdir -p /run/openvpn-proxy
 
 # ─── Configuration ────────────────────────────────────────────────────────────
-# Mount your WireGuard .conf files here (read-only recommended).
-VOLUME ["/etc/wireguard/configs"]
+# Mount your OpenVPN profiles here (read-only recommended).
+VOLUME ["/etc/openvpn/configs"]
 
 # Environment variable defaults (all overridable at runtime).
-ENV CONFIG_DIR=/etc/wireguard/configs \
-    MANIFEST_PATH=/run/wg-proxy/manifest.json \
+ENV CONFIG_DIR=/etc/openvpn/configs \
+    MANIFEST_PATH=/run/openvpn-proxy/manifest.json \
     PROXY_PORT=8080 \
     WEB_UI_PORT=8088 \
     LEASE_TIMEOUT=30 \

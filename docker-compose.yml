@@ -1,15 +1,17 @@
 services:
-  wg-proxy:
+  openvpn-proxy:
     build: .
-    container_name: wg-proxy
+    container_name: openvpn-proxy
 
-    # ── Required for WireGuard kernel module ────────────────────────────────────
+    # ── Required for OpenVPN TUN interfaces ──────────────────────────────────
     cap_add:
       - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
 
-    # ── Volume: mount your WireGuard .conf files here ─────────────────────────
+    # ── Volume: mount your OpenVPN profiles and credentials here ──────────────
     volumes:
-      - ./configs:/etc/wireguard/configs:ro
+      - ./configs:/etc/openvpn/configs:ro
 
     # ── Ports ─────────────────────────────────────────────────────────────────
     ports:
@@ -24,7 +26,7 @@ services:
       LEASE_TIMEOUT: "30"
       # Timeout for dialling upstream through the tunnel (plain seconds, or Go duration e.g. "500ms").
       DIAL_TIMEOUT: "30"
-      # How often to poll WireGuard stats for the web UI (plain seconds, or Go duration e.g. "500ms").
+      # How often to poll OpenVPN state and interface stats (plain seconds, or Go duration e.g. "500ms").
       STATS_INTERVAL: "1"
       # Log verbosity: debug | info | warn | error
       LOG_LEVEL: "info"

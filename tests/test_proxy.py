@@ -1,5 +1,5 @@
 """
-Integration tests for multi-wireguard-proxy.
+Integration tests for multi-openvpn-proxy.
 
 Prerequisites:
   - Container is running:  docker compose up -d
@@ -132,7 +132,7 @@ def n_tunnels() -> int:
         pytest.skip(f"Cannot reach status API at {WEB_UI_URL}: {exc}")
     if count == 0:
         pytest.skip(
-            "No tunnels are active — check WireGuard configs and container logs"
+            "No tunnels are active — check OpenVPN profiles and container logs"
         )
     return count
 
@@ -160,7 +160,7 @@ class TestConnectivity:
         # Should look like an IPv4 address
         assert len(ip) >= 7, f"IP address looks wrong: {ip!r}"
         iface = get_tunnel_iface()
-        assert iface.startswith("wg"), f"Expected a wg* interface, got: {iface!r}"
+        assert iface.startswith("tun"), f"Expected a tun* interface, got: {iface!r}"
 
     def test_proxy_returns_ip_not_localhost(self):
         """The outbound IP must not be localhost — traffic must leave through a tunnel."""
@@ -286,7 +286,7 @@ class TestIPRotation:
             assert not ip.startswith("127."), f"Got loopback: {ip}"
 
     def test_all_tunnels_are_used_in_rotation(self, n_tunnels):
-        """Each WireGuard interface is used at least once across N sequential requests.
+        """Each OpenVPN interface is used at least once across N sequential requests.
 
         Uses the X-Tunnel-Interface response header to identify the interface,
         not the outbound IP — two configs are allowed to share the same exit IP
@@ -336,7 +336,7 @@ class TestIPRotation:
 
 class TestConcurrentLeasing:
     def test_concurrent_requests_use_different_tunnels(self, n_tunnels):
-        """N simultaneous requests are each assigned a unique WireGuard interface.
+        """N simultaneous requests are each assigned a unique OpenVPN interface.
 
         Uses X-Tunnel-Interface to compare by interface name rather than outbound
         IP, since two configs may legitimately share the same exit IP.
@@ -525,48 +525,25 @@ class TestPoolExhaustion:
 
 
 # ---------------------------------------------------------------------------
-# 6. WireGuard Handshake Health
+# 6. OpenVPN connection health
 # ---------------------------------------------------------------------------
 
 
-class TestWireGuardHealth:
+class TestOpenVPNHealth:
     def test_all_tunnels_have_endpoints(self, n_tunnels):
-        """Every tunnel should have a peer endpoint (confirms wg config loaded)."""
+        """Every connected tunnel should have a peer endpoint."""
         for tunnel in status_api()["tunnels"]:
             assert tunnel.get("peer_endpoint"), (
                 f"Tunnel {tunnel['interface']} has no peer_endpoint. "
-                "The WireGuard config may have failed to load."
+                "The OpenVPN profile may have failed to connect."
             )
 
-    def test_all_tunnels_have_recent_handshake(self, n_tunnels):
-        """All tunnels should have completed a WireGuard handshake.
-
-        A missing handshake means the peer is unreachable or the config is wrong.
-        Handshakes are expected within the last 3 minutes (WG re-handshakes every
-        ~2 minutes on active connections; first handshake on first use).
-        """
-        # Trigger a request through each tunnel to force handshakes.
-        with concurrent.futures.ThreadPoolExecutor(max_workers=n_tunnels) as pool:
-            futures = [pool.submit(get_outbound_ip) for _ in range(n_tunnels)]
-            [f.result(timeout=REQUEST_TIMEOUT) for f in futures]
-
-        time.sleep(2)  # Give the stats collector time to refresh.
-        stale_threshold = 180  # seconds
-
+    def test_all_tunnels_have_connection_time(self, n_tunnels):
+        """All tunnels should report a completed OpenVPN connection."""
         for tunnel in status_api()["tunnels"]:
-            hs = tunnel.get("latest_handshake")
-            assert hs and hs != "0001-01-01T00:00:00Z", (
-                f"Tunnel {tunnel['interface']} has never completed a handshake. "
-                "Check that the peer is reachable and the keys are correct."
-            )
-            # Check it's not ancient.
-            import datetime
-
-            ts = datetime.datetime.fromisoformat(hs.replace("Z", "+00:00"))
-            age = (datetime.datetime.now(datetime.timezone.utc) - ts).total_seconds()
-            assert age < stale_threshold, (
-                f"Tunnel {tunnel['interface']} last handshake was {age:.0f}s ago "
-                f"(threshold: {stale_threshold}s). The tunnel may be stale."
+            assert tunnel.get("connected_at"), (
+                f"Tunnel {tunnel['interface']} is not connected. "
+                "Check the profile, credentials, and container logs."
             )
 
     def test_all_tunnels_have_nonzero_rx_bytes(self, n_tunnels):

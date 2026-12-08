@@ -16,8 +16,8 @@ import (
 )
 
 // proxyHandler implements HTTP and HTTPS (CONNECT) proxying with exclusive
-// WireGuard tunnel leasing. Each accepted connection is bound to one
-// WireGuard interface for its entire lifetime.
+// OpenVPN tunnel leasing. Each accepted connection is bound to one
+// OpenVPN interface for its entire lifetime.
 type proxyHandler struct {
 	pool    *LeasePool
 	timeout time.Duration // per-connection dial timeout
@@ -75,7 +75,7 @@ func (h *proxyHandler) handleCONNECT(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleHTTP forwards a plain HTTP request. The outbound connection is bound to
-// the leased WireGuard interface.
+// the leased OpenVPN interface.
 func (h *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	slot, err := h.pool.Acquire(r.Context(), r.RemoteAddr)
 	if err != nil {
@@ -130,13 +130,13 @@ func (h *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	io.Copy(w, resp.Body)
 }
 
-// dialViaTunnel creates a TCP connection bound to a specific WireGuard interface
+// dialViaTunnel creates a TCP connection bound to a specific OpenVPN interface
 // using SO_BINDTODEVICE so the kernel forces all packets through that interface.
 //
 // DNS resolution for the hostname is also performed through a dialer bound to
 // the same interface to prevent DNS leakage.
 func dialViaTunnel(ctx context.Context, iface, network, addr string) (net.Conn, error) {
-	// Custom resolver that also binds to the WireGuard interface.
+	// Custom resolver that also binds to the OpenVPN interface.
 	resolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, _ string, _ string) (net.Conn, error) {
@@ -222,7 +222,7 @@ func readManifest(path string) ([]InterfaceInfo, error) {
 		return nil, fmt.Errorf("decode manifest: %w", err)
 	}
 	if len(ifaces) == 0 {
-		return nil, fmt.Errorf("manifest contains no interfaces — check that *.conf files exist in the config directory")
+		return nil, fmt.Errorf("manifest contains no interfaces — check that *.ovpn files exist in the config directory")
 	}
 	return ifaces, nil
 }

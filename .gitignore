@@ -1,4 +1,5 @@
-configs/*.conf
+configs/*
+!configs/*.example
 
 # Go
 /proxy/multi-wireguard-proxy
