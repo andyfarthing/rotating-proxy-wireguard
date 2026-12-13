@@ -30,6 +30,19 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 0' INT TERM
 
+start_openvpn() {
+    auth="${1%.ovpn}.auth"
+    set -- --config "$1" --cd "$CONFIG_DIR" \
+        --dev "$2" --dev-type tun --disable-dco --route-noexec \
+        --management "$3" unix
+    if [ -e "$auth" ] || [ -L "$auth" ]; then
+        [ -f "$auth" ] && [ -r "$auth" ] || die "Credentials file '$auth' is not readable"
+        set -- "$@" --auth-user-pass "$auth"
+    fi
+    openvpn "$@" &
+    pids="$pids $!"
+}
+
 set -- "$CONFIG_DIR"/*.ovpn
 [ -f "$1" ] || die "No *.ovpn files found in '$CONFIG_DIR'"
 
@@ -47,10 +60,7 @@ for config do
     ip -6 rule add priority "$table" oif "$iface" lookup "$table"
     ip -6 route add prohibit default metric 32760 table "$table"
     log "Starting $iface from $config"
-    openvpn --config "$config" --cd "$CONFIG_DIR" \
-        --dev "$iface" --dev-type tun --disable-dco --route-noexec \
-        --management "$socket" unix &
-    pids="$pids $!"
+    start_openvpn "$config" "$iface" "$socket"
     [ "$index" -eq 0 ] || printf ',' >> "$manifest_tmp"
     printf '{"interface":"%s","address":""}' "$iface" >> "$manifest_tmp"
     index=$((index + 1))

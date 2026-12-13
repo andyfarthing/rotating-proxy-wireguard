@@ -10,9 +10,10 @@ nobind
 persist-key
 persist-tun
 
-# If required by your provider, create a file containing the username on the
-# first line and password on the second line:
-auth-user-pass credentials.txt
+# If required by your provider, create a matching .auth file containing the
+# username on the first line and password on the second line. For example,
+# example-client.ovpn uses example-client.auth. No profile edit is needed.
+auth-user-pass
 
 # Replace with the provider's CA certificate, or use its inline <ca> block.
 ca ca.crt

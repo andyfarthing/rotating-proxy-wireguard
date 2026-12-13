@@ -11,11 +11,23 @@ The container starts one OpenVPN client per `.ovpn` profile, with a separate `tu
 - Docker with `NET_ADMIN` and access to `/dev/net/tun` on the Docker host.
 - One or more OpenVPN **client** profiles from your VPN provider. Existing WireGuard configs cannot be converted automatically: obtain OpenVPN profiles and credentials from the provider.
 - Put `.ovpn` files in `configs/`; each creates one tunnel. See [the example](configs/example-client.ovpn.example).
-- Include any referenced CA, certificate, key, and credential files in `configs/`, or use inline certificates supplied in the profile. Relative paths resolve from `/etc/openvpn/configs`. For `auth-user-pass`, supply a file with the username and password on separate lines; interactive prompts cannot be answered.
+- Include any referenced CA, certificate, key, and credential files in `configs/`, or use inline certificates supplied in the profile. Relative paths resolve from `/etc/openvpn/configs`. Interactive prompts cannot be answered.
 - Profiles must use TUN, provide an IPv4 tunnel address, and run in the foreground. Do not configure `daemon`, management options, custom device names, route scripts, or options that require interactive input. The application manages the interface name, management socket and routes. Trust profiles before using them: OpenVPN profiles can reference scripts and sensitive files.
 - The proxy's DNS resolver uses `1.1.1.1` through the selected tunnel. Your VPN provider must permit that DNS traffic.
 
-Profiles and credentials are mounted read-only. Keep them private and out of version control; everything under `configs/` is ignored by Git except example files ending in `.example`.
+Profiles and credentials are mounted read-only and excluded from the Docker build context. Keep them private and out of version control; everything under `configs/` is ignored by Git except example files ending in `.example`.
+
+### Username and password for each tunnel
+
+Leave the downloaded `.ovpn` profiles unchanged. The app automatically pairs each profile with a credentials file having the same name and an `.auth` extension:
+
+1. Put your provider's profile at `configs/Windscribe-London-1984.ovpn`.
+2. Create `configs/Windscribe-London-1984.auth` with exactly two lines: the OpenVPN username on the first line and the OpenVPN password on the second. Use the credentials supplied for OpenVPN by your provider; they may differ from your website login. Do not include labels or quotes.
+3. Restrict access to the credentials file, for example with `chmod 600 configs/Windscribe-London-1984.auth`. The container must still be able to read it. Start or restart the container after changing profiles or credentials.
+
+The app supplies the matching `.auth` file to OpenVPN at startup without modifying the profile. When present, it overrides any `auth-user-pass` setting in that profile. If there is no matching `.auth` file, the profile's own authentication settings are left unchanged; profiles requiring an interactive username or password cannot connect unattended.
+
+For 10 tunnels, put all 10 `.ovpn` files in `configs/` and create a matching `.auth` file for each. If they use the same credentials, each `.auth` file can contain the same username and password. Whether simultaneous connections are allowed depends on your VPN provider and account. Do not give credentials files an `.ovpn` extension, since every `.ovpn` file is treated as a tunnel profile.
 
 ## Usage
 
@@ -53,3 +65,12 @@ python -m pytest tests/ -v
 ```
 
 See `tests/requirements.txt` for Python dependencies.
+
+To test startup credential pairing with mocked VPN processes in an isolated container:
+
+```sh
+docker build -t openvpn-proxy-test .
+docker run --rm --network none --entrypoint /bin/sh \
+  -v "$(pwd)/tests/test_entrypoint.sh:/test-entrypoint.sh:ro" \
+  openvpn-proxy-test /test-entrypoint.sh
+```
